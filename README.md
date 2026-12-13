@@ -2,6 +2,19 @@
 
 A universal, cross-platform tool (Windows, macOS, Linux) to convert videos into Telegram-ready VP9 `.webm` stickers and custom emojis.
 
+## Quick Start
+
+### Web App (No Install)
+
+Open the GitHub Pages app at:
+https://rmanmetaverse.github.io/Telegram-Video-Sticker-Converter/
+
+### Universal UI (Windows, macOS, Linux)
+
+- **Windows**: Double-click `launch-windows.bat` (or run `python sticker_converter_ui.py`)
+- **macOS / Linux**: Run `./launch-unix.sh` (or `python3 sticker_converter_ui.py`)
+
+
 ## Features
 
 - **100% Browser Web App (GitHub Pages)**: Convert videos directly in your browser with FFmpeg.wasm — no installation required (`docs/index.html`).
@@ -10,14 +23,3 @@ A universal, cross-platform tool (Windows, macOS, Linux) to convert videos into 
 - **Universal Desktop Web UI**: Zero-dependency Python local web app with drag-and-drop support.
 - **Auto Dependency Installer**: Checks for `FFmpeg`, `Python`, and `Node.js`, and installs missing tools automatically for your OS.
 
-## Quick Start
-
-### Web App (No Install)
-
-Open the GitHub Pages app at:
-`https://rmanmetaverse.github.io/Telegram-Video-Sticker-Converter/`
-
-### Universal UI (Windows, macOS, Linux)
-
-- **Windows**: Double-click `launch-windows.bat` (or run `python sticker_converter_ui.py`)
-- **macOS / Linux**: Run `./launch-unix.sh` (or `python3 sticker_converter_ui.py`)
