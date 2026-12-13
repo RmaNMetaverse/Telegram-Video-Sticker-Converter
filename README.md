@@ -2,6 +2,8 @@
 
 A universal, cross-platform tool (Windows, macOS, Linux) to convert videos into Telegram-ready VP9 `.webm` stickers and custom emojis.
 
+https://github.com/user-attachments/assets/9af4efd5-afca-4ba1-85ae-b8c7ba8f591e
+
 ## Quick Start
 
 ### Web App (No Install)
