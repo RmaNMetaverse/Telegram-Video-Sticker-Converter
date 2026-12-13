@@ -1,0 +1,21 @@
+# Video files
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.avi
+*.gif
+*.m4v
+*.flv
+*.wmv
+
+# Output folders
+telegram_stickers/
+promo/out/
+
+# Dependencies & build artifacts
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
