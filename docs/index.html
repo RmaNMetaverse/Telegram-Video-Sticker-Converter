@@ -190,7 +190,7 @@
 <div class="container">
   <div class="header">
     <h1>Telegram Video Sticker Converter</h1>
-    <span class="badge" id="engineStatus">100% Client-Side (WebAssembly)</span>
+    <span class="badge" id="engineStatus">100% Client-Side (WebCodecs VP9)</span>
   </div>
 
   <div class="card">
@@ -231,21 +231,24 @@
 
   <div class="card">
     <strong style="display:block; margin-bottom:8px;">Log</strong>
-    <div class="log" id="logBox">Ready. Select or drop videos to begin (FFmpeg WebAssembly loads on first convert).</div>
+    <div class="log" id="logBox">Ready. Select or drop videos to begin (runs locally in your browser).</div>
   </div>
 
   <div class="footer">
-    No files leave your device · Powered by FFmpeg.wasm ·
+    No files leave your device · Powered by WebCodecs &amp; FFmpeg.wasm ·
     <a href="https://github.com/RmaNMetaverse/Telegram-Video-Sticker-Converter" target="_blank" rel="noopener">GitHub Repo</a>
   </div>
 </div>
 
 <script type="module">
+  import { Muxer, ArrayBufferTarget } from "./vendor/webm-muxer/webm-muxer.mjs";
   import { FFmpeg } from "./vendor/ffmpeg/index.js";
   import { fetchFile, toBlobURL } from "./vendor/util/index.js";
 
   const MAX_BYTES = 256 * 1024;
-  const BITRATES = ["400k", "300k", "220k", "150k", "100k"];
+  const MAX_DURATION = 2.99;
+  const FPS = 30;
+  const BITRATES = [400_000, 300_000, 220_000, 150_000, 100_000, 70_000];
 
   let selectedFiles = [];
   let convertedResults = [];
@@ -267,25 +270,191 @@
 
   async function ensureFFmpeg() {
     if (ffmpeg) return ffmpeg;
-    engineStatus.textContent = "Loading FFmpeg.wasm...";
-    log("Loading FFmpeg WebAssembly core (~31 MB, cached by browser)...");
+    engineStatus.textContent = "Loading FFmpeg.wasm decoder...";
+    log("Format not natively playable; loading FFmpeg.wasm decoder (~31 MB, cached)...");
 
     const instance = new FFmpeg();
-    instance.on("progress", ({ progress }) => {
-      const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
-      progressBar.style.width = pct + "%";
-    });
-
-    const baseURL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
+    const baseURL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm";
     await instance.load({
       coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
       wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
     });
 
     ffmpeg = instance;
-    engineStatus.textContent = "FFmpeg.wasm Ready";
-    log("FFmpeg.wasm loaded.");
+    engineStatus.textContent = "WebCodecs VP9 + FFmpeg Ready";
+    log("FFmpeg.wasm decoder loaded.");
     return ffmpeg;
+  }
+
+  async function transcodeToMp4WithFFmpeg(file) {
+    const ff = await ensureFFmpeg();
+    const ext = (file.name.match(/\.[^.]+$/) || [".bin"])[0];
+    const inName = "decode_in" + ext;
+    const outName = "decode_out.mp4";
+    try {
+      await ff.writeFile(inName, await fetchFile(file));
+      const exitCode = await ff.exec([
+        "-y", "-i", inName,
+        "-t", String(MAX_DURATION), "-an",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        outName
+      ]);
+      if (exitCode !== 0) {
+        throw new Error(`FFmpeg decode failed (exit ${exitCode})`);
+      }
+      const data = await ff.readFile(outName);
+      return new Blob([data.buffer], { type: "video/mp4" });
+    } finally {
+      await ff.deleteFile(inName).catch(() => {});
+      await ff.deleteFile(outName).catch(() => {});
+    }
+  }
+
+  function loadVideoElement(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+
+      const cleanup = () => {
+        video.onloadedmetadata = null;
+        video.onerror = null;
+      };
+
+      video.onloadedmetadata = () => {
+        cleanup();
+        if (video.videoWidth === 0 || video.videoHeight === 0) {
+          URL.revokeObjectURL(url);
+          reject(new Error("Video has zero dimensions"));
+          return;
+        }
+        resolve({ video, url });
+      };
+
+      video.onerror = () => {
+        cleanup();
+        URL.revokeObjectURL(url);
+        reject(new Error("Browser cannot decode this format natively"));
+      };
+
+      video.src = url;
+    });
+  }
+
+  function seekVideo(video, timeSec) {
+    return new Promise((resolve, reject) => {
+      const onSeeked = () => {
+        video.removeEventListener("seeked", onSeeked);
+        video.removeEventListener("error", onError);
+        resolve();
+      };
+      const onError = () => {
+        video.removeEventListener("seeked", onSeeked);
+        video.removeEventListener("error", onError);
+        reject(new Error("Video seek error"));
+      };
+      video.addEventListener("seeked", onSeeked);
+      video.addEventListener("error", onError);
+      video.currentTime = timeSec;
+    });
+  }
+
+  async function extractCroppedFrames(file, targetSize, onProgress) {
+    let loaded;
+    try {
+      loaded = await loadVideoElement(file);
+    } catch {
+      const mp4Blob = await transcodeToMp4WithFFmpeg(file);
+      loaded = await loadVideoElement(mp4Blob);
+    }
+
+    const { video, url } = loaded;
+    const frames = [];
+    try {
+      const rawDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : MAX_DURATION;
+      const duration = Math.min(rawDuration, MAX_DURATION);
+      const totalFrames = Math.max(1, Math.floor(duration * FPS));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const scale = Math.max(targetSize / vw, targetSize / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      const dx = (targetSize - dw) / 2;
+      const dy = (targetSize - dh) / 2;
+
+      for (let i = 0; i < totalFrames; i++) {
+        const t = Math.min(i / FPS, Math.max(0, duration - 0.001));
+        await seekVideo(video, t);
+        ctx.clearRect(0, 0, targetSize, targetSize);
+        ctx.drawImage(video, dx, dy, dw, dh);
+        const bitmap = await createImageBitmap(canvas);
+        frames.push(bitmap);
+        onProgress((i + 1) / totalFrames * 0.5);
+      }
+      return frames;
+    } catch (err) {
+      frames.forEach(f => f.close());
+      throw err;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function encodeVP9WebM(frames, targetSize, bitrate, onProgress) {
+    const muxer = new Muxer({
+      target: new ArrayBufferTarget(),
+      video: {
+        codec: "V_VP9",
+        width: targetSize,
+        height: targetSize,
+        frameRate: FPS,
+      },
+      firstTimestampBehavior: "offset",
+    });
+
+    let encoderError = null;
+    const encoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (err) => { encoderError = err; },
+    });
+
+    encoder.configure({
+      codec: "vp09.00.10.08",
+      width: targetSize,
+      height: targetSize,
+      bitrate,
+      framerate: FPS,
+    });
+
+    const frameDurationUs = Math.round(1_000_000 / FPS);
+    for (let i = 0; i < frames.length; i++) {
+      if (encoderError) throw encoderError;
+      const vf = new VideoFrame(frames[i], {
+        timestamp: i * frameDurationUs,
+        duration: frameDurationUs,
+      });
+      encoder.encode(vf, { keyFrame: i % 30 === 0 });
+      vf.close();
+      if (encoder.encodeQueueSize > 8) {
+        await encoder.flush();
+      }
+      onProgress(0.5 + ((i + 1) / frames.length) * 0.5);
+    }
+
+    await encoder.flush();
+    encoder.close();
+    if (encoderError) throw encoderError;
+
+    muxer.finalize();
+    return new Uint8Array(muxer.target.buffer);
   }
 
   function addFiles(files) {
@@ -379,70 +548,74 @@
       return;
     }
 
+    if (typeof VideoEncoder === "undefined") {
+      log("[ERROR] WebCodecs VideoEncoder is not supported in this browser. Please use Chrome, Edge, Firefox 130+, or Safari 16.4+.");
+      return;
+    }
+
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    const targetSize = mode === "emoji" ? 100 : 512;
+
+    const support = await VideoEncoder.isConfigSupported({
+      codec: "vp09.00.10.08",
+      width: targetSize,
+      height: targetSize,
+      bitrate: BITRATES[0],
+      framerate: FPS,
+    });
+    if (!support.supported) {
+      log("[ERROR] VP9 encoding is not supported by this browser's WebCodecs implementation.");
+      return;
+    }
+
     const btn = document.getElementById("btnConvert");
     btn.disabled = true;
     progressWrap.style.display = "block";
     progressBar.style.width = "0%";
 
-    const mode = document.querySelector('input[name="mode"]:checked').value;
-    const vf = mode === "emoji"
-      ? "scale=100:100:force_original_aspect_ratio=increase:flags=lanczos,crop=100:100,fps=30"
-      : "scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512,fps=30";
-
     try {
-      const ff = await ensureFFmpeg();
-      setLog(`Starting conversion (${mode} mode)...`);
+      setLog(`Starting conversion (${mode} mode, ${targetSize}×${targetSize} VP9)...`);
 
       for (const file of selectedFiles) {
         const baseName = file.name.replace(/\.[^.]+$/, "");
-        const ext = (file.name.match(/\.[^.]+$/) || [".mp4"])[0];
-        const inName = "input" + ext;
         const outName = baseName + ".webm";
 
         log(`Processing ${file.name}...`);
-        await ff.writeFile(inName, await fetchFile(file));
+        progressBar.style.width = "0%";
+
+        const frames = await extractCroppedFrames(file, targetSize, (p) => {
+          progressBar.style.width = Math.round(p * 100) + "%";
+        });
 
         let finalData = null;
         let finalBr = BITRATES[BITRATES.length - 1];
         let underLimit = false;
 
-        for (const br of BITRATES) {
-          progressBar.style.width = "0%";
-          const exitCode = await ff.exec([
-            "-y", "-i", inName,
-            "-t", "2.99", "-an",
-            "-vf", vf,
-            "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
-            "-b:v", br, "-auto-alt-ref", "0",
-            "output.webm"
-          ]);
-
-          if (exitCode !== 0) {
-            log(`[FAIL] ${file.name} (ffmpeg exit ${exitCode})`);
-            finalData = null;
-            break;
+        try {
+          for (const br of BITRATES) {
+            finalData = await encodeVP9WebM(frames, targetSize, br, (p) => {
+              progressBar.style.width = Math.round(p * 100) + "%";
+            });
+            finalBr = br;
+            if (finalData.byteLength <= MAX_BYTES) {
+              underLimit = true;
+              break;
+            }
           }
-
-          finalData = await ff.readFile("output.webm");
-          finalBr = br;
-          if (finalData.byteLength <= MAX_BYTES) {
-            underLimit = true;
-            break;
-          }
+        } finally {
+          frames.forEach(f => f.close());
         }
-
-        await ff.deleteFile(inName).catch(() => {});
-        await ff.deleteFile("output.webm").catch(() => {});
 
         if (finalData) {
           const sizeKB = (finalData.byteLength / 1024).toFixed(1);
+          const brLabel = Math.round(finalBr / 1000) + "k";
           const blob = new Blob([finalData.buffer], { type: "video/webm" });
           if (underLimit) {
-            log(`[OK]   ${file.name} -> ${outName} (${sizeKB} KB, ${finalBr})`);
+            log(`[OK]   ${file.name} -> ${outName} (${sizeKB} KB, ${brLabel})`);
           } else {
             log(`[WARN] ${file.name} -> ${outName} (${sizeKB} KB, >256 KB)`);
           }
-          addResultCard(outName, blob, sizeKB, finalBr, !underLimit);
+          addResultCard(outName, blob, sizeKB, brLabel, !underLimit);
         }
       }
       log("Done!");
