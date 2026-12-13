@@ -4,12 +4,18 @@ A universal, cross-platform tool (Windows, macOS, Linux) to convert videos into 
 
 ## Features
 
-- **Telegram Spec Compliant**: VP9 (`libvpx-vp9`), `yuva420p` alpha support, 30 FPS, max 2.99s duration, no audio, auto-scaled to **512px** (Sticker) or **100×100** (Emoji).
+- **100% Browser Web App (GitHub Pages)**: Convert videos directly in your browser with FFmpeg.wasm — no installation required (`docs/index.html`).
+- **Telegram Spec Compliant**: VP9 (`libvpx-vp9`), `yuva420p` alpha support, 30 FPS, max 2.99s duration, no audio, auto-cropped from any aspect ratio (horizontal or vertical) to **512×512** (Sticker) or **100×100** (Emoji).
 - **Auto Bitrate Compression**: Automatically steps down bitrate (`400k` → `100k`) so outputs stay under Telegram's **256 KB** limit.
-- **Universal Web UI**: Zero-dependency Python local web app with drag-and-drop support.
+- **Universal Desktop Web UI**: Zero-dependency Python local web app with drag-and-drop support.
 - **Auto Dependency Installer**: Checks for `FFmpeg`, `Python`, and `Node.js`, and installs missing tools automatically for your OS.
 
 ## Quick Start
+
+### Web App (No Install)
+
+Open the GitHub Pages app at:
+`https://rmanmetaverse.github.io/Telegram-Video-Sticker-Converter/`
 
 ### Universal UI (Windows, macOS, Linux)
 
