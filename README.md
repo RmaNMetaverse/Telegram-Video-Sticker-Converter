@@ -21,18 +21,3 @@ Open the GitHub Pages app at:
 
 - **Windows**: Double-click `launch-windows.bat` (or run `python sticker_converter_ui.py`)
 - **macOS / Linux**: Run `./launch-unix.sh` (or `python3 sticker_converter_ui.py`)
-
-### Windows PowerShell Scripts
-
-- **CLI batch converter**: `.\convert-to-telegram-stickers.ps1`
-- **WinForms UI**: `.\sticker-converter-ui.ps1`
-
-## Promotional Video
-
-The Remotion source for the promotional video lives in `promo/`. To re-render `promo/out/promo.mp4`:
-
-```bash
-cd promo
-npm install
-npx remotion render Promo out/promo.mp4
-```
